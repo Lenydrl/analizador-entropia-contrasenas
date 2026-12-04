@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Analizador de entropía y generador de contraseñas</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    margin: 0; padding: 0 16px 48px; background: #f4f6f8; color: #1c2733; line-height: 1.5; }
+  main { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin: 28px 0 4px; }
+  h2 { font-size: 1.2rem; margin: 32px 0 8px; border-bottom: 2px solid #d7dee5; padding-bottom: 4px; }
+  p.sub { color: #51606e; margin-top: 0; }
+  .nota { background: #e8f3ec; border: 1px solid #bcdcc4; border-radius: 8px;
+    padding: 10px 14px; font-size: 0.95rem; }
+  .nota.warn { background: #fdf3e3; border-color: #f0d3a0; }
+  section { background: #fff; border: 1px solid #dfe5ea; border-radius: 10px;
+    padding: 16px; margin-top: 16px; }
+  label { display: block; font-weight: 600; margin: 10px 0 4px; }
+  input[type="text"], input[type="password"], select {
+    width: 100%; padding: 10px; font-size: 1rem; border: 1px solid #b9c4cd;
+    border-radius: 6px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  input[type="range"] { width: 100%; }
+  .fila { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .fila input { flex: 1; min-width: 120px; }
+  button { background: #1f6feb; color: #fff; border: none; border-radius: 6px;
+    padding: 10px 16px; font-size: 1rem; cursor: pointer; margin-top: 10px; }
+  button.secundario { background: #e6ebef; color: #1c2733; }
+  button:hover { filter: brightness(0.95); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .check { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-weight: normal; }
+  .check input { width: auto; }
+  .medidor { height: 14px; background: #e6ebef; border-radius: 7px; overflow: hidden; margin: 10px 0 4px; }
+  .medidor > div { height: 100%; width: 0%; background: #d1242f; transition: width 0.2s; }
+  .datos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .dato { background: #f4f6f8; border-radius: 6px; padding: 8px 10px; }
+  .dato small { display: block; color: #51606e; font-size: 0.8rem; }
+  .dato strong { font-size: 1.05rem; }
+  .patron { margin: 4px 0; padding: 6px 10px; border-radius: 6px; background: #fdf3e3;
+    border: 1px solid #f0d3a0; font-size: 0.95rem; }
+  .patron.info { background: #eef4fb; border-color: #c3d9ef; }
+  .patron.bien { background: #e8f3ec; border-color: #bcdcc4; }
+  .salida { width: 100%; padding: 10px; font-size: 1.05rem; margin-top: 10px;
+    border: 1px solid #b9c4cd; border-radius: 6px; background: #f8fafb;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.95rem; }
+  th, td { border: 1px solid #dfe5ea; padding: 6px 8px; text-align: left; }
+  th { background: #f4f6f8; }
+  td.mono { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+  .error { color: #b42318; font-weight: 600; margin-top: 8px; }
+  .ok { color: #137333; font-weight: 600; margin-top: 8px; }
+  footer { color: #51606e; font-size: 0.9rem; margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Analizador de entropía y generador de contraseñas</h1>
+  <p class="sub">Calcula qué tan resistente es una contraseña contra ataques de fuerza bruta y genera
+  contraseñas y frases seguras. Todo se calcula en tu navegador: nada se envía a ningún servidor.</p>
+  <p class="nota">Privacidad total: esta página no tiene dependencias externas, funciona sin internet y
+  usa solo <code>window.crypto.getRandomValues()</code> para generar secretos. Nunca
+  <code>Math.random()</code>.</p>
+
+  <section id="analizador">
+    <h2>1. Analizar una contraseña</h2>
+    <label for="entrada">Contraseña a analizar</label>
+    <div class="fila">
+      <input type="password" id="entrada" placeholder="Escribe o pega una contraseña" autocomplete="off">
+      <button type="button" class="secundario" id="mostrar">Mostrar</button>
+    </div>
+    <div class="medidor"><div id="barra"></div></div>
+    <div class="datos">
+      <div class="dato"><small>Entropía teórica</small><strong id="teorica">0 bits</strong></div>
+      <div class="dato"><small>Entropía efectiva</small><strong id="efectiva">0 bits</strong></div>
+      <div class="dato"><small>Clasificación</small><strong id="clasificacion">Vacía</strong></div>
+      <div class="dato"><small>Tiempo estimado de descifrado</small><strong id="tiempo">—</strong></div>
+      <div class="dato"><small>Longitud</small><strong id="longitud">0 caracteres</strong></div>
+      <div class="dato"><small>Conjunto de caracteres</small><strong id="conjunto">—</strong></div>
+    </div>
+    <div id="patrones"></div>
+    <p class="nota warn" style="margin-top:12px">Nota: si tu contraseña es una frase de palabras
+    (por ejemplo <code>bosque-cobre-nube</code>), su entropía real depende del tamaño de la lista
+    de palabras de la que salió, no solo de sus caracteres. El analizador de arriba mide
+    contraseñas comunes; la entropía real de una frase generada aquí se muestra en la sección 3.</p>
+  </section>
+
+  <section id="generador">
+    <h2>2. Generar contraseña</h2>
+    <label for="longitudGen">Longitud: <span id="longitudGenValor">16</span> caracteres</label>
+    <input type="range" id="longitudGen" min="8" max="64" value="16">
+    <label class="check"><input type="checkbox" id="minusculas" checked> Minúsculas (a-z)</label>
+    <label class="check"><input type="checkbox" id="mayusculas" checked> Mayúsculas (A-Z)</label>
+    <label class="check"><input type="checkbox" id="digitos" checked> Dígitos (0-9)</label>
+    <label class="check"><input type="checkbox" id="simbolos" checked> Símbolos (!@#$...)</label>
+    <label class="check"><input type="checkbox" id="ambiguos"> Excluir caracteres ambiguos (0, O, 1, l, I, |)</label>
+    <div id="errorGen" class="error"></div>
+    <button type="button" id="btnGenerar">Generar contraseña</button>
+    <button type="button" class="secundario" id="btnCopiarGen">Copiar</button>
+    <div class="salida" id="salidaGen">—</div>
+    <div id="infoGen"></div>
+  </section>
+
+  <section id="frase">
+    <h2>3. Generar frase de contraseña</h2>
+    <p class="sub">Varias palabras comunes en español, fáciles de recordar y difíciles de adivinar.
+    Una frase de 5 palabras de una lista de más de 6000 supera los 60 bits de entropía.</p>
+    <label for="numPalabras">Número de palabras: <span id="numPalabrasValor">5</span></label>
+    <input type="range" id="numPalabras" min="3" max="8" value="5">
+    <label for="separador">Separador</label>
+    <select id="separador">
+      <option value="-">Guion (-)</option>
+      <option value="_">Guion bajo (_)</option>
+      <option value=".">Punto (.)</option>
+      <option value=" ">Espacio ( )</option>
+      <option value="aleatorio">Aleatorio</option>
+    </select>
+    <button type="button" id="btnFrase">Generar frase</button>
+    <button type="button" class="secundario" id="btnCopiarFrase">Copiar</button>
+    <div class="salida" id="salidaFrase">—</div>
+    <div id="infoFrase"></div>
+  </section>
+
+  <section id="lote">
+    <h2>4. Modo lote: credenciales temporales</h2>
+    <p class="sub">Genera varias credenciales de un solo uso para prácticas de laboratorio o altas
+    de usuarios. Cópialas y guárdalas en un lugar seguro; esta página no las guarda.</p>
+    <label for="cantidad">Cantidad (máx. 20): <span id="cantidadValor">5</span></label>
+    <input type="range" id="cantidad" min="1" max="20" value="5">
+    <label for="tipoLote">Tipo</label>
+    <select id="tipoLote">
+      <option value="clave">Contraseñas (16 caracteres)</option>
+      <option value="frase">Frases (4 palabras)</option>
+    </select>
+    <button type="button" id="btnLote">Generar lote</button>
+    <button type="button" class="secundario" id="btnCopiarLote">Copiar todas</button>
+    <div id="tablaLote"></div>
+  </section>
+
+  <footer>
+    <p>Modelo de ataque: el tiempo estimado supone un ataque fuera de línea con un clúster de GPU
+    que prueba 10<sup>11</sup> contraseñas por segundo contra un hash rápido, y que el atacante
+    necesita probar en promedio la mitad del espacio de claves. Con hashes lentos (bcrypt, Argon2)
+    el tiempo real es mucho mayor; con contraseñas filtradas en internet, mucho menor. La entropía
+    se calcula como E = L × log<sub>2</sub>(R), donde L es la longitud y R el tamaño del conjunto
+    de caracteres usados.</p>
+  </footer>
+</main>
+<script>
+'use strict';
+const PALABRAS = ["volver", "camino", "contra", "senora", "hablando", "muerto", "pues", "rapido", "historia", "cual", "manera", "supongo", "nueva", "ayuda", "dentro", "casi", "persona", "quizas", "entiendo", "puerta", "hacia", "semana", "primero", "pasar", "espero", "ninos", "suerte", "juntos", "ciudad", "pronto", "feliz", "siquiera", "minutos", "gustaria", "venir", "cuanto", "muerte", "realidad", "hija", "dejar", "corazon", "deja", "dijiste", "miedo", "jefe", "agua", "horas", "justo", "hare", "esposa", "buenos", "manos", "debes", "ojos", "nuestros", "viene", "mano", "adelante", "poder", "otros", "cinco", "viejo", "bajo", "nino", "cara", "ninguna", "cuidado", "cerca", "noches", "venga", "dejame", "bastante", "escucha", "unico", "tomar", "ningun", "misma", "haya", "equipo", "grande", "punto", "algunos", "hubiera", "necesita", "llegar", "sigue", "clase", "pequeno", "coche", "cuatro", "incluso", "alla", "tierra", "primer", "llama", "dificil", "aunque", "hago", "arriba", "doctor", "hiciste", "dices", "toma", "guerra", "pensar", "ultima", "loco", "pueda", "mujeres", "sangre", "igual", "vuelta", "cuerpo", "tenido", "trabajar", "deberias", "juego", "algunas", "cree", "entrar", "fiesta", "podia", "auto", "listo", "quieren", "debemos", "estabas", "final", "muchos", "vete", "telefono", "meses", "vivir", "numero", "posible", "abajo", "hermana", "escuela", "habla", "capitan", "culpa", "eran", "atras", "ello", "chicas", "diciendo", "pregunta", "segundo", "unas", "fuerte", "malo", "dame", "conozco", "bebe", "pasando", "sabemos", "mayor", "vino", "morir", "comida", "facil", "comer", "lista", "creer", "haga", "fueron", "pensando", "dime", "tuve", "hijos", "buscando", "padres", "trata", "joven", "podrias", "tampoco", "sola", "hacen", "unica", "medio", "dicen", "seguir", "sentido", "saben", "arma", "dolares", "pequena", "alto", "hagas", "lejos", "segura", "esperar", "puta", "seis", "estaban", "estuvo", "palabra", "oficina", "cama", "matar", "queda", "ultimo", "acerca", "ademas", "oido", "maldita", "demonios", "estara", "tenga", "habria", "recuerdo", "nuestras", "correcto", "sitio", "siendo", "verte", "dormir", "marido", "idiota", "ayudar", "john", "murio", "pueblo", "vivo", "minuto", "basta", "dado", "peor", "anoche", "venido", "plan", "piensa", "llamar", "diga", "pais", "pienso", "digas", "diablos", "perdon", "grandes", "mucha", "perdido", "lleva", "fuego", "otras", "diez", "hospital", "falta", "maldito", "llamado", "nina", "tuvo", "jack", "semanas", "llevar", "senorita", "calle", "libro", "cafe", "especial", "poner", "acaba", "afuera", "orden", "perro", "prueba", "musica", "querida", "duro", "hacemos", "cuarto", "piensas", "empezar", "queremos", "viaje", "dire", "querido", "cielo", "haria", "detras", "jugar", "real", "pelicula", "libre", "llamada", "puesto", "resto", "buscar", "ropa", "extrano", "suena", "cambio", "vemos", "agente", "millones", "irme", "mala", "habra", "palabras", "vuelve", "perder", "hara", "modo", "general", "raro", "perfecto", "tratando", "trato", "conoces", "derecho", "quieras", "usar", "ayer", "sexo", "noticias", "odio", "asesino", "demas", "estare", "frente", "armas", "control", "acabo", "asunto", "decirle", "grupo", "encima", "callate", "amiga", "atencion", "mensaje", "sino", "sucede", "dano", "cambiar", "seas", "dejo", "boca", "error", "jamas", "largo", "bano", "medico", "pena", "decirte", "secreto", "sueno", "pensaba", "novia", "futuro", "propia", "siente", "estuve", "supone", "deben", "encontre", "fuerza", "dile", "york", "vuelto", "edad", "ambos", "cita", "aire", "darle", "dolor", "verlo", "campo", "negro", "adonde", "encanta", "disculpe", "mire", "sistema", "pobre", "tuyo", "gusto", "lamento", "estaria", "ganar", "fuiste", "mente", "llegado", "negocio", "tras", "foto", "pelo", "ocurre", "llamo", "mato", "loca", "quiera", "hotel", "sientes", "mitad", "proxima", "hablas", "vosotros", "funciona", "recuerda", "abogado", "pagar", "propio", "compania", "personal", "viste", "oficial", "cena", "michael", "conoce", "relacion", "llego", "tenias", "monton", "mejores", "crei", "bonito", "pase", "traves", "estupido", "sentir", "ellas", "vive", "caja", "linea", "eras", "vista", "pudo", "charlie", "centro", "haremos", "comprar", "quedate", "tienda", "mesa", "hambre", "david", "tonto", "gustan", "novio", "carta", "salvo", "normal", "frank", "muchacho", "barco", "placer", "george", "pude", "siete", "traje", "pruebas", "sean", "blanco", "dijeron", "quisiera", "profesor", "tendra", "carrera", "servicio", "hermosa", "hubo", "programa", "dejado", "boda", "reunion", "cancion", "culo", "espere", "decirme", "tengas", "sala", "llevo", "estes", "tendras", "entra", "carajo", "suelo", "hicieron", "horrible", "club", "sientate", "mike", "decision", "escuchar", "embargo", "fotos", "prisa", "abuela", "decia", "muerta", "silencio", "dulce", "gobierno", "salio", "avion", "temo", "carcel", "nave", "terrible", "media", "muertos", "vamonos", "amable", "camara", "terminar", "regalo", "ocho", "pudiera", "prometo", "teniente", "broma", "negocios", "partes", "gracioso", "papel", "navidad", "capaz", "ataque", "querias", "diria", "deseo", "juro", "mantener", "delante", "vayas", "basura", "ejercito", "esposo", "tren", "sale", "alegro", "contacto", "alma", "dale", "hazlo", "junto", "tendre", "disculpa", "vine", "permiso", "pies", "tuya", "saberlo", "maestro", "libertad", "miren", "derecha", "tipos", "mirando", "segun", "espacio", "crimen", "ninguno", "baja", "sorpresa", "podrian", "esperaba", "locura", "rato", "veras", "triste", "segunda", "infierno", "peligro", "anda", "abuelo", "salud", "senal", "ante", "honor", "mayoria", "llamas", "conocido", "escena", "vieja", "peter", "pensado", "vestido", "consejo", "iglesia", "drogas", "intento", "victima", "paul", "luna", "caballo", "baile", "piso", "hicimos", "adentro", "director", "abre", "vidas", "lindo", "pregunto", "edificio", "viendo", "carne", "parecia", "sucedio", "pone", "cerebro", "conocer", "busca", "frio", "hablo", "listos", "vienen", "cocina", "deje", "trabaja", "cargo", "energia", "linda", "dare", "simple", "duda", "cerveza", "beber", "regresar", "hermoso", "segundos", "ocurrio", "ayudarte", "corte", "puso", "puedas", "partido", "creia", "llega", "mision", "sabias", "entender", "opinion", "cambiado", "mirar", "trae", "haras", "tendria", "apenas", "vere", "sacar", "temprano", "bonita", "creen", "perra", "causa", "cenar", "caliente", "cuantos", "existe", "vuelva", "base", "publico", "prision", "tema", "trasero", "hablado", "encontro", "sargento", "apuesto", "cliente", "hablamos", "coronel", "solia", "banco", "quise", "destino", "norte", "llave", "excepto", "irse", "henry", "pelea", "salvar", "ventana", "zona", "reina", "vienes", "posicion", "formas", "james", "veamos", "juicio", "viva", "especie", "espalda", "planeta", "radio", "podamos", "ejemplo", "ultimos", "irnos", "exito", "teniamos", "volvere", "humano", "pedir", "hogar", "calma", "habian", "regreso", "fondo", "modos", "leer", "iremos", "tenian", "harry", "parar", "verme", "lleno", "enfermo", "sere", "debajo", "respecto", "jesus", "miles", "escribir", "respeto", "suenos", "joder", "estrella", "unidos", "pista", "zapatos", "pidio", "darme", "ordenes", "estacion", "ocupado", "veremos", "corre", "dejes", "nena", "alta", "darte", "debido", "salida", "hacerte", "bailar", "jimmy", "duele", "bill", "arte", "vistazo", "parecer", "diablo", "podido", "nivel", "juez", "decirlo", "paciente", "hayas", "bolsa", "color", "jugando", "hermanos", "tratar", "banda", "llevas", "proximo", "libros", "azul", "sigues", "mary", "confiar", "estaras", "santo", "sepa", "volvio", "tuvimos", "aprender", "completo", "precio", "tocar", "obra", "verla", "danny", "habeis", "accion", "molesta", "culpable", "seran", "reglas", "cuestion", "ganas", "interior", "irte", "ojala", "informe", "cielos", "matado", "teniendo", "llamare", "alegra", "pistola", "vuelo", "empezo", "bomba", "contar", "vuelvo", "abrir", "tomo", "sigo", "empieza", "acabado", "quedarme", "nueve", "tony", "cartas", "vayan", "aquel", "probar", "golpe", "estilo", "estais", "hacerle", "comun", "preocupa", "marcha", "perdona", "londres", "pareces", "rojo", "steve", "llaman", "traer", "quedar", "estados", "nota", "humanos", "valor", "verano", "doble", "cuello", "conoci", "suyo", "animales", "debia", "repente", "entrada", "flores", "guardia", "tome", "tuviera", "pareja", "tiempos", "acaso", "seras", "isla", "correr", "tarjeta", "nick", "piel", "perdi", "hagan", "ayudarme", "objetivo", "jovenes", "dejare", "haberlo", "maquina", "llegue", "alex", "cierra", "enemigo", "exacto", "imbecil", "evitar", "luces", "mentira", "dando", "larga", "intentar", "nuevos", "dejalo", "calor", "refiero", "entiende", "traido", "brazo", "fuimos", "escuche", "intenta", "blanca", "llena", "rico", "pido", "pedido", "jane", "piernas", "hacerme", "justicia", "opcion", "sarah", "escapar", "recordar", "tomado", "salga", "batalla", "senores", "majestad", "paris", "johnny", "ganado", "usando", "habias", "inocente", "planes", "visita", "quedan", "cine", "pesar", "defensa", "absoluto", "mismos", "nombres", "bosque", "toca", "olvidado", "estudio", "termino", "presion", "resulta", "parecen", "deberian", "perros", "motivo", "esperen", "suya", "llaves", "tommy", "salido", "depende", "tomando", "espiritu", "testigo", "vuestra", "quedarse", "ridiculo", "dieron", "metros", "casado", "clientes", "come", "interesa", "damas", "partir", "ingles", "acabar", "soldados", "beso", "podra", "ayudame", "menudo", "trago", "cansado", "cuantas", "noticia", "eleccion", "santa", "brazos", "dejas", "enorme", "llevare", "anillo", "muestra", "viejos", "calmate", "soldado", "vuestro", "memoria", "escrito", "saliendo", "turno", "refieres", "asuntos", "pequenos", "caer", "copa", "taxi", "camion", "prefiero", "esten", "billy", "trampa", "subir", "dientes", "llame", "leche", "reloj", "cuentas", "empresa", "volvera", "heroe", "victoria", "yendo", "richard", "decidido", "oiga", "volar", "codigo", "arbol", "quienes", "ruido", "gato", "cayo", "ibas", "sonido", "hubiese", "coger", "vendra", "vender", "alguno", "pasada", "tanta", "muere", "herido", "imagen", "millon", "will", "cabo", "silla", "colegio", "vayamos", "lucha", "hielo", "vengan", "momentos", "prensa", "malas", "policias", "tuviste", "sentado", "colega", "llegamos", "proyecto", "mark", "querer", "robert", "asiento", "riesgo", "caminar", "senti", "perdio", "arreglar", "papi", "detente", "luchar", "hagamos", "ideas", "felices", "locos", "pared", "pasara", "quedo", "huellas", "familiar", "senoria", "llorar", "eddie", "mirame", "verde", "dejeme", "cantar", "show", "quedarte", "playa", "cabello", "robo", "nervioso", "obtener", "politica", "puente", "universo", "desastre", "dama", "unidad", "pedi", "bajar", "gustaba", "fuerzas", "chris", "cantidad", "aquella", "lugares", "vengo", "hable", "ryan", "america", "sirve", "puertas", "total", "haberte", "bala", "viento", "debi", "cono", "cuchillo", "mando", "botella", "sois", "olvidalo", "roto", "perfecta", "nuevas", "epoca", "permite", "pierna", "tiro", "parque", "perdone", "puse", "extrana", "desea", "daniel", "nariz", "solos", "estupida", "nosotras", "descanso", "viernes", "llevaba", "belleza", "dejarlo", "preocupe", "dejaste", "datos", "maria", "clases", "jake", "sube", "gana", "bobby", "vera", "martin", "casas", "area", "apoyo", "pocos", "oigan", "principe", "pelear", "serie", "borracho", "huevos", "acabas", "paseo", "autobus", "nacional", "llamadas", "enferma", "aquellos", "podras", "viviendo", "animal", "echar", "conducir", "sociedad", "magia", "estaran", "puntos", "hechos", "trajo", "conocia", "monstruo", "detalles", "caballos", "aceptar", "cuidar", "francia", "envio", "dedos", "teneis", "abierto", "quede", "princesa", "cerdo", "oeste", "lleve", "diste", "despacio", "tengan", "sentia", "carga", "contrato", "date", "robar", "herida", "humana", "presente", "ayude", "supe", "acuerdas", "humor", "oferta", "adam", "victimas", "charles", "hiciera", "querria", "mercado", "recibir", "hubieras", "sepas", "casos", "debio", "contento", "paga", "oscuro", "dara", "secretos", "grave", "dura", "seguros", "eramos", "digamos", "regresa", "mirada", "preciosa", "abierta", "tardes", "piedra", "jurado", "peso", "jardin", "creerlo", "cerrar", "proteger", "comenzo", "llevan", "directo", "actuar", "angeles", "central", "sombrero", "podre", "marca", "natural", "siga", "sexual", "privado", "entro", "termina", "ponte", "podremos", "romper", "gratis", "comenzar", "lider", "llamame", "cambia", "varios", "cuesta", "rayos", "siguen", "juegos", "acceso", "tantas", "imagino", "ponga", "fantasma", "pollo", "puto", "limpio", "merece", "amenaza", "lastima", "china", "llevado", "pastel", "teoria", "efecto", "demonio", "teatro", "menor", "dueno", "calles", "fiscal", "creeme", "ministro", "brian", "amas", "razones", "dedo", "anna", "medicina", "local", "habido", "confia", "cinta", "haran", "bella", "kevin", "negra", "eric", "recibido", "fuese", "busqueda", "bastardo", "dormido", "espada", "polvo", "roja", "almuerzo", "video", "tantos", "pago", "kate", "cien", "agujero", "huele", "costa", "olvide", "digame", "diario", "tonta", "correo", "aspecto", "elegir", "jerry", "varias", "angel", "llamando", "sexy", "desayuno", "militar", "alcalde", "quiso", "cerrado", "comienzo", "hayan", "cuento", "voluntad", "sabido", "ocurrido", "interes", "andy", "scott", "mata", "malos", "comienza", "fueras", "fuente", "pete", "matarme", "acto", "oyes", "mami", "rachel", "pecho", "quedado", "domingo", "piensan", "cansada", "mate", "numeros", "ladron", "extra", "deber", "proceso", "explicar", "guapo", "robado", "metido", "genio", "enviar", "lengua", "manejar", "miembro", "primo", "valiente", "toque", "poniendo", "resolver", "tomas", "thomas", "ninas", "creemos", "modelo", "debil", "tercera", "gordo", "agentes", "talento", "walter", "harias", "puedan", "sabado", "antiguo", "llevara", "premio", "crear", "limpiar", "papeles", "primeros", "asustado", "queso", "deprisa", "tribunal", "alcohol", "tamano", "entero", "guapa", "roma", "futbol", "intente", "mataron", "lados", "olvides", "invitado", "examen", "montana", "dejen", "larry", "disparar", "llamaba", "inutil", "haberme", "sheriff", "iban", "hables", "olvidar", "perdida", "escuchen", "cuerpos", "profundo", "lisa", "miembros", "pones", "gloria", "amante", "coge", "penso", "derechos", "consigue", "vuelvas", "pongo", "conto", "jeff", "internet", "pudiste", "mataste", "sienta", "testigos", "hablemos", "tendran", "querian", "camisa", "escribio", "medicos", "frances", "techo", "pequenas", "disparo", "ibamos", "idiotas", "pensamos", "ciencia", "jason", "amigas", "cadaver", "enviado", "truco", "esquina", "discutir", "sientese", "pide", "rosa", "doctora", "negros", "relajate", "detener", "recoger", "llevamos", "venganza", "gracia", "kelly", "matt", "enemigos", "sucio", "superior", "saca", "emily", "lluvia", "credito", "tormenta", "conexion", "iras", "vieron", "cientos", "criminal", "europa", "tengamos", "rostro", "veia", "bote", "pedazo", "olor", "casarse", "libras", "propios", "recien", "firma", "senoras", "tercer", "entera", "parecido", "bebida", "toques", "disco", "dave", "lunes", "material", "cancer", "curso", "registro", "contado", "salon", "antigua", "vimos", "continua", "jodido", "clark", "precioso", "lago", "tomare", "parecio", "vision", "termine", "pidiendo", "viniste", "pintura", "india", "camaras", "corta", "efectivo", "artista", "discurso", "fuertes", "william", "alan", "leido", "completa", "cabron", "original", "rock", "hablaba", "famoso", "bordo", "tumba", "guste", "hablan", "decirles", "annie", "funeral", "cargos", "juntas", "podias", "verle", "mapa", "helado", "mentiras", "nieve", "probable", "mundial", "droga", "corto", "plato", "vacio", "muriendo", "siglo", "favorito", "tarea", "notas", "destruir", "falso", "mueve", "archivos", "aparte", "dudo", "cura", "muevas", "solucion", "carro", "conocen", "malditos", "sujeto", "seguimos", "dira", "consegui", "gira", "quieto", "fecha", "escucho", "laura", "kyle", "fria", "social", "saldra", "ambas", "aventura", "carl", "suponia", "fortuna", "empleo", "solas", "acciones", "muevete", "cortar", "imaginar", "bolso", "familias", "piloto", "acabamos", "carter", "errores", "pieza", "granja", "desearia", "grace", "huesos", "claire", "quedas", "movil", "rara", "ocupada", "compre", "tesoro", "mono", "estomago", "legal", "mensajes", "tuvieron", "molesto", "okay", "trabajas", "llorando", "pregunte", "duerme", "ayudarle", "chicago", "busco", "dejamos", "aparece", "cerrada", "amistad", "bravo", "esperas", "pocas", "alegria", "respirar", "planta", "socio", "dejarme", "llevaron", "casada", "mostrar", "campana", "llegaron", "pagina", "sabeis", "enojado", "motor", "viven", "emma", "dejan", "paquete", "clave", "salgan", "cero", "labios", "reino", "barrio", "habiamos", "esfuerzo", "cierta", "ritmo", "caido", "limpia", "ruego", "pelota", "clara", "honesto", "cola", "bola", "llevarte", "cirugia", "aburrido", "poquito", "matare", "podeis", "smith", "taza", "pondre", "roger", "andar", "compras", "comido", "gustas", "tirar", "correcta", "aparecio", "volvi", "castillo", "luke", "amaba", "pasan", "util", "leccion", "whisky", "dioses", "venta", "crea", "huir", "combate", "celular", "olvida", "arboles", "alice", "rose", "autos", "empece", "hablare", "aseguro", "estemos", "bolsillo", "pescado", "abrigo", "hacerse", "ultimas", "cuales", "veinte", "daria", "sonrisa", "supiera", "matarlo", "simon", "alemanes", "josh", "lord", "llegara", "vueltas", "pobres", "nerviosa", "chaqueta", "promesa", "articulo", "vives", "coches", "atrapado", "rompio", "jenny", "vivos", "fabrica", "confio", "andando", "joey", "gary", "piense", "cobarde", "estudiar", "plata", "vaso", "milagro", "dejaron", "susan", "obvio", "millas", "pasamos", "vean", "soportar", "phil", "oigo", "dejarte", "viajar", "firme", "blancos", "alemania", "charla", "regla", "matarte", "bruja", "leyes", "maneras", "moda", "acaban", "fueran", "mantiene", "vecinos", "morgan", "copia", "cadena", "grado", "meter", "quedare", "lobo", "vais", "fumar", "venia", "cheque", "vivia", "odia", "tios", "anterior", "mires", "tratado", "pizza", "contenta", "analisis", "madera", "comiendo", "jackson", "lady", "marina", "quedara", "parado", "consigo", "encargo", "despacho", "mayores", "uniforme", "usado", "seres", "lucy", "chuck", "poderes", "alejate", "levanta", "salvaje", "armario", "azucar", "matando", "permitir", "decidir", "agencia", "propias", "libres", "tira", "parada", "balas", "licencia", "compra", "pedirle", "hank", "llegando", "suave", "suicidio", "medios", "cumplir", "invierno", "divorcio", "funciono", "ponerme", "taylor", "trataba", "trafico", "revista", "quedamos", "canal", "saltar", "arthur", "dijera", "sopa", "desierto", "espejo", "sabra", "muchacha", "julie", "casar", "heridas", "piscina", "fiestas", "pasos", "oiste", "sotano", "ocasion", "respira", "dimelo", "mover", "quereis", "arena", "pienses", "llamarme", "elegido", "karen", "pierde", "iria", "miras", "frontera", "dilo", "senales", "llevando", "guardias", "volvamos", "equipos", "ciento", "salimos", "hermanas", "asustada", "casarme", "regrese", "miel", "alerta", "escuchas", "abogados", "regalos", "recibi", "sali", "mios", "suceder", "presento", "revisar", "seccion", "murieron", "echo", "ventaja", "hazme", "torre", "trabajos", "seremos", "acusado", "asesinos", "llegas", "dejando", "hecha", "aleman", "ricos", "jones", "sencillo", "apuesta", "seguido", "arresto", "estarias", "juega", "imagenes", "maggie", "mirad", "vinieron", "virus", "sientas", "rapida", "pasaba", "crisis", "iguales", "cuerda", "sigan", "fred", "llamaste", "perdiste", "sacado", "caza", "serlo", "altura", "vuelves", "pene", "largate", "aviso", "archivo", "compro", "vernos", "alarma", "mentir", "saco", "orgullo", "pasillo", "muneca", "daba", "dulces", "pajaro", "sueltame", "responde", "palacio", "ruta", "amar", "refiere", "julia", "esperan", "vendria", "zorra", "sara", "excusa", "servir", "ilegal", "cruel", "mexico", "llamamos", "sofa", "doce", "salgamos", "pongas", "ponerse", "dejenme", "criatura", "rodillas", "actitud", "opciones", "maximo", "perdimos", "jackie", "ponen", "hubieran", "actor", "bebes", "gigante", "gano", "gritar", "version", "comodo", "viniendo", "ayudara", "recibio", "sombra", "rastro", "senador", "pura", "ciego", "deseos", "cambios", "cuida", "enfadado", "jueves", "firmar", "salsa", "guarda", "louis", "incendio", "ducha", "aquello", "entrega", "donna", "montanas", "reales", "poderoso", "traigo", "campeon", "cruz", "jugador", "bebiendo", "howard", "stan", "seamos", "garganta", "vivimos", "fresco", "helen", "escribe", "decidi", "dudas", "adorable", "llevarme", "falsa", "casados", "humo", "diles", "tomamos", "pensaste", "tropas", "vengas", "privada", "martes", "distrito", "aguanta", "sesion", "nacio", "lily", "virgen", "lineas", "digale", "estudios", "llevarlo", "bestia", "vivido", "muevanse", "decidio", "socorro", "madame", "cristo", "ayudando", "miss", "coma", "ayudo", "park", "muera", "tribu", "celda", "super", "verlos", "junta", "castigo", "vegas", "ganador", "creas", "quitate", "misterio", "caras", "escapo", "terry", "adivina", "popular", "guau", "favorita", "ponerte", "abby", "vuestros", "golpeo", "veneno", "envia", "cabezas", "manten", "exterior", "visitar", "federal", "sentimos", "puerto", "traere", "fila", "nacion", "limite", "abra", "parezca", "comprado", "tierras", "apesta", "dispara", "muero", "rescate", "leyendo", "cubierta", "salen", "volando", "lograr", "pasion", "marcas", "votos", "panico", "celebrar", "quieran", "darles", "patio", "salgo", "elegante", "pecado", "ayudarlo", "llegaste", "llegan", "dean", "encantan", "titulo", "tetas", "oceano", "terapia", "ambiente", "vehiculo", "king", "patrick", "jefa", "buscamos", "trate", "tonteria", "andrew", "cajas", "voto", "curioso", "existen", "esposas", "distinto", "lagrimas", "enseno", "chino", "mirate", "preparar", "caro", "bolas", "decirnos", "sally", "rick", "comite", "intentas", "pare", "darnos", "tomen", "buscas", "acepto", "adecuado", "gustado", "escalera", "peces", "cuan", "amanda", "mental", "debiste", "vuelvan", "alteza", "prometi", "urgente", "terreno", "pagado", "experto", "asco", "mismas", "crecer", "dirige", "luchando", "lucas", "julio", "clinica", "pasta", "podian", "tyler", "anuncio", "damos", "piano", "cristal", "patron", "meta", "gritando", "pedazos", "conde", "nacido", "aprecio", "detenido", "nadar", "hierba", "johnson", "sucedido", "capaces", "sabian", "suelta", "fisica", "molly", "italia", "lento", "pusieron", "brown", "medida", "cocinar", "greg", "custodia", "empezado", "museo", "tina", "tele", "fiebre", "sales", "guardar", "gasolina", "admitir", "mina", "desafio", "barry", "roca", "veas", "ayudarla", "atrapar", "bombas", "hitler", "pantalla", "amado", "echa", "ensenar", "carlos", "cruzar", "moto", "pudieras", "deuda", "digan", "flor", "ruedas", "extranos", "flota", "ross", "vincent", "paredes", "huevo", "ladrones", "explica", "objeto", "pagan", "amen", "podiamos", "hablarle", "cable", "haberle", "maleta", "canta", "robin", "dylan", "sufrir", "juan", "guia", "usan", "templo", "tendrias", "miro", "nathan", "gordon", "diras", "episodio", "treinta", "estando", "that", "texas", "metal", "kilos", "galletas", "metio", "hablarte", "acabe", "practica", "golpes", "rica", "escribi", "parker", "alquiler", "judios", "centavos", "quita", "paliza", "alcance", "metro", "anne", "recuerde", "amanecer", "collar", "delito", "saludos", "harto", "civil", "celoso", "golf", "volvemos", "puro", "city", "condado", "marty", "quitar", "grados", "hijas", "restos", "maestra", "iran", "concurso", "haberse", "evento", "crema", "wilson", "aprendi", "vecino", "reaccion", "llames", "colores", "cercano", "casarte", "marie", "betty", "adoro", "division", "tenerlo", "aliento", "atacar", "montar", "abran", "botas", "rumores", "secreta", "cuidate", "contesta", "ocurra", "aviones", "entrado", "piezas", "dejala", "conduce", "jamie", "encanto", "refugio", "boton", "cometido", "publica", "golpear", "adultos", "mortal", "hombro", "trajiste", "biblia", "motivos", "olvido", "enfrente", "tontos", "platos", "echado", "manda", "tono", "chloe", "dejara", "cierre", "cooper", "detalle", "buscan", "espia", "placa", "fondos", "muestras", "ventanas", "crimenes", "raza", "sabria", "ricky", "antiguos", "entendi", "metas", "sugiero", "rata", "cuadro", "salvado", "utilizar", "reserva", "entradas", "puestos", "sitios", "adivinar", "jean", "esperado", "asalto", "pusiste", "pesado", "marco", "justin", "ocurrir", "sentarse", "apellido", "pondra", "deseas", "jordan", "joyas", "punta", "sacaste", "peores", "hablaste", "africa", "asusta", "deme", "querra", "rusos", "mejorar", "vaca", "efectos", "disparos", "cultura", "calidad", "podran", "aceite", "espacial", "ayudante", "parezco", "sincero", "mueva", "medica", "volveras", "union", "piedras", "partida", "japon", "citas", "vuestras", "manzana", "calla", "veran", "vuelven", "decente", "katie", "letra", "noble", "traiga", "cuentame", "apurate", "instante", "morira", "almacen", "ciertas", "moral", "actual", "espanol", "pata", "sentada", "planeado", "recursos", "ronda", "gane", "poca", "ascensor", "oliver", "dick", "jesse", "bruce", "pediste", "pasaria", "esperare", "sabiamos", "informes", "entrando", "chiste", "cinturon", "monsieur", "rusia", "requiere", "boston", "cogido", "frase", "hueso", "llamarte", "visitas", "chef", "trabajan", "indios", "faltan", "bandera", "sabor", "cartera", "minimo", "atreves", "traidor", "plaza", "resulto", "doug", "lewis", "deposito", "tarjetas", "forense", "campos", "vacia", "sistemas", "dejaria", "supo", "tomara", "colegas", "leyenda", "paraiso", "limpieza", "jeremy", "unidades", "lenguaje", "mereces", "funcione", "pasen", "judio", "cole", "matara", "caida", "aparecer", "pasas", "pelotas", "whoa", "pulso", "enojada", "enfadada", "actuando", "rebecca", "levantar", "escritor", "kenny", "pajaros", "alas", "vayanse", "ensayo", "apuestas", "escape", "pinta", "marcus", "pasaron", "barato", "russell", "querras", "arroz", "ruso", "entregar", "negativo", "gatos", "gimnasio", "grupos", "quince", "circulo", "vayase", "garaje", "decimos", "bendiga", "necesite", "apetece", "primeras", "imperio", "sexuales", "madres", "miller", "palo", "ninera", "salto", "espaldas", "danos", "nate", "almas", "deba", "tomaste", "lealtad", "quedes", "barra", "pensarlo", "llamaron", "caray", "valle", "davis", "importar", "naci", "guion", "oidos", "probado", "frankie", "recibo", "repito", "contando", "carol", "perfil", "maquinas", "rumbo", "gorda", "desnudo", "pistas", "habrias", "sonar", "imagina", "perdedor", "dejemos", "tension", "grano", "wayne", "pagare", "cabana", "recibe", "muro", "camina", "cubierto", "religion", "conocio", "sobrino", "albert", "dejarla", "lois", "derek", "traes", "conte", "tocando", "acepta", "reir", "sensible", "fingir", "vende", "brad", "tuvieras", "rueda", "luce", "aguantar", "presenta", "carreras", "mayo", "tocado", "blake", "pudimos", "limites", "gafas", "nervios", "prima", "naves", "trozo", "ataques", "buscado", "borde", "moneda", "gritos", "piedad", "pudieron", "ayudare", "tratas", "viejas", "buscaba", "miami", "shawn", "producto", "actriz", "cojones", "empiezo", "ratas", "sucia", "randy", "mostrare", "vince", "demanda", "creado", "juventud", "temas", "beth", "llevarla", "leon", "barcos", "sentarme", "sophie", "masa", "toby", "sienten", "harvey", "cantando", "hannah", "hayamos", "opinas", "seguia", "margaret", "edward", "heroina", "espana", "pedirte", "clima", "elena", "abrazo", "stephen", "desnuda", "viajes", "capital", "buscarlo", "casey", "almorzar", "menciono", "puesta", "siglos", "envie", "arruinar", "equipaje", "tirado", "guitarra", "egoista", "jessica", "poli", "positivo", "rubia", "alegre", "conejo", "mascara", "caridad", "hierro", "trasera", "coraje", "temporal", "empleado", "florida", "serias", "hacian", "serian", "vinimos", "rayo", "caracter", "mataria", "nuclear", "emocion", "hablame", "camarada", "jersey", "putas", "italiano", "patrulla", "volveria", "dragon", "evitarlo", "lujo", "payaso", "quedese", "llamarlo", "viniera", "grant", "extranas", "todd", "acero", "sentirse", "bromas", "caos", "haberla", "olivia", "corona", "cantante", "coartada", "joseph", "cerebral", "breve", "tunel", "ellen", "llevame", "nancy", "mete", "salieron", "suceda", "street", "pierdes", "tarta", "mandar", "vendido", "capitulo", "sepan", "fantasia", "marshall", "gerente", "abrio", "volviste", "descubri", "soltero", "beisbol", "bodas", "gastos", "animo", "cima", "camiseta", "diselo", "tragedia", "mantente", "tomalo", "empiece", "guay", "llegada", "ponerle", "absurdo", "maten", "impacto", "fatal", "diseno", "ethan", "entren", "oscar", "nubes", "obras", "ayudado", "michelle", "brandon", "maletas", "plantas", "devolver", "alcanzar", "armada", "adulto", "peticion", "caramba", "prestado", "yeah", "dijimos", "bromeas", "ciudades", "vendran", "politico", "mueren", "mickey", "musical", "robot", "billetes", "sabras", "siguio", "objetos", "ganamos", "west", "martha", "matan", "billete", "colina", "caminos", "tomes", "teddy", "reto", "robaron", "oxigeno", "once", "habrian", "keith", "vampiro", "sabiendo", "pozo", "mantenga", "peleas", "explotar", "steven", "ocultar", "liga", "sano", "porno", "salta", "aguas", "circo", "tuyos", "jess", "oscura", "diera", "caroline", "naranja", "terror", "alianza", "bailando", "patatas", "decide", "jacob", "risa", "callejon", "hoja", "traicion", "referia", "hojas", "daremos", "darse", "unicos", "enviare", "aldea", "reves", "tanque", "cumplido", "voces", "ponerlo", "paises", "figura", "terminos", "pedro", "comision", "ataco", "bebidas", "seguire", "cubrir", "imagine", "notado", "holly", "azules", "antonio", "abiertos", "victor", "pastor", "suele", "heroes", "baje", "damelo", "queridos", "owen", "rutina", "infancia", "golpeado", "tenerte", "piensalo", "falla", "peleando", "miralo", "fisico", "costado", "bateria", "finales", "ruth", "virginia", "docena", "rosas", "sueldo", "mediodia", "lanzar", "contare", "vestidos", "hallar", "odias", "bolsas", "sigamos", "medias", "rompe", "policial", "rocas", "fase", "barba", "plastico", "auxilio", "risas", "decian", "gustar", "texto", "guantes", "diana", "apostar", "lana", "superar", "multitud", "dolar", "disfruta", "spencer", "traeme", "enganar", "reporte", "ideal", "amarillo", "incomodo", "fabuloso", "hacerla", "sufrido", "walker", "mago", "angela", "materia", "apaga", "trucos", "normales", "cometer", "bello", "orejas", "solar", "pecados", "prepara", "hacias", "lane", "moverse", "funcion", "probarlo", "olvidate", "famosa", "logrado", "rota", "sentarte", "descansa", "baila", "usarlo", "miente", "harold", "tubo", "socios", "canon", "gravedad", "extremo", "fijate", "lectura", "williams", "ensalada", "jugo", "mintio", "letras", "fracaso", "abril", "pico", "usas", "willie", "asesina", "ofrecer", "comoda", "hicieras", "sacarlo", "listas", "tigre", "camarero", "locales", "doctores", "perdidos", "viuda", "jonathan", "jennifer", "progreso", "creyo", "infantil", "junio", "cabina", "vampiros", "resuelto", "gibbs", "dimos", "novela", "merezco", "academia", "patetico", "sagrado", "festival", "reyes", "formar", "tecnica", "monedas", "tiendas", "natalie", "prometio", "monte", "gris", "lanza", "lidiar", "dennis", "vendedor", "hill", "cerdos", "jodida", "toman", "malcolm", "detuvo", "amantes", "bonitas", "causar", "discos", "elliot", "esclavos", "drama", "ensenare", "corbata", "paren", "aceptado", "papas", "fuga", "gustara", "white", "consejos", "deporte", "casco", "venid", "carrie", "civiles", "berlin", "quedaba", "entere", "fianza", "seco", "guerrero", "artistas", "soltera", "indio", "daran", "stanley", "romance", "llores", "actores", "ofrece", "robando", "velas", "conducta", "salgas", "onda", "viera", "obligado", "disparen", "alfombra", "pescar", "agenda", "contarle", "realizar", "mezcla", "cueva", "asegurar", "preciso", "pongan", "matthew", "parejas", "pierdo", "usamos", "sabremos", "colgar", "heridos", "salvajes", "tratan", "pedimos", "hermosas", "matarla", "brujas", "proximos", "champan", "horario", "lata", "tipico", "suyos", "shane", "retiro", "alicia", "niveles", "profunda", "juguetes", "pavo", "francis", "arreglo", "giro", "enterado", "hechizo", "origen", "petroleo", "suba", "importan", "escala", "fiel", "sonando", "eliminar", "llamen", "importe", "cazar", "sintio", "simbolo", "poderosa", "ashley", "molestar", "salia", "francesa", "cartel", "pandilla", "escapado", "asientos", "saque", "besar", "travis", "desperte", "malvado", "huella", "ayudas", "costo", "enviaron", "muertes", "segui", "esconder", "altos", "agrada", "sentados", "armado", "octubre", "junior", "sociales", "estres", "bajas", "lincoln", "duque", "ayudenme", "ponlo", "rollo", "cuartel", "plazo", "agarra", "postre", "gallina", "conocida", "servira", "sombras", "louise", "tatuaje", "dosis", "traigan", "pensabas", "sentirme", "centavo", "capa", "votar", "hacernos", "congreso", "rango", "neil", "cuyo", "columna", "riesgos", "corredor", "holmes", "sacarte", "copias", "ofrecio", "toco", "colin", "bebido", "defender", "taller", "sector", "tomate", "audrey", "diane", "house", "your", "lavar", "condena", "zapato", "hablarme", "liam", "quinn", "celulas", "pierdas", "normas", "clasico", "comes", "cortado", "consiga", "jaula", "largas", "atender", "baby", "mason", "aumento", "molestia", "potencia", "empieces", "cambie", "cayendo", "kitty", "connor", "dormida", "canto", "odiaba", "cargar", "periodo", "alejado", "querrias", "bancos", "entramos", "receta", "harris", "actos", "habran", "celosa", "causado", "oirme", "maiz", "lleven", "honesta", "seguira", "anciano", "seth", "santos", "penny", "what", "juzgado", "rifle", "invito", "medidas", "janet", "paginas", "sammy", "ponemos", "francos", "miraba", "juguete", "casino", "patas", "pesca", "motel", "indica", "tracy", "vietnam", "mias", "karl", "quimica", "wendy", "disfraz", "raymond", "fruta", "mentiste", "unido", "instinto", "cesar", "cocaina", "fraude", "trabaje", "esperad", "logan", "robaste", "fama", "allison", "bienes", "oirlo", "muebles", "tomaron", "huyendo", "idioma", "ayudaria", "signos", "vuela", "hombros", "venimos", "tiroteo", "trajes", "reconoce", "magico", "pares", "llenar", "plano", "gabriel", "tercero", "actua", "ordeno", "higado", "elige", "olvidare", "muelle", "kong", "infeliz", "trono", "joan", "crecido", "bajando", "anthony", "escoger", "cuarenta", "aburrida", "complejo", "dirigir", "contarte", "riley", "fines", "cuente", "ganando", "horno", "abandono", "botellas", "presa", "craneo", "arco", "comen", "generoso", "pedire", "autopsia", "vomitar", "evan", "sonrie", "subiendo", "empiezas", "cambian", "deudas", "pechos", "brindis", "green", "vela", "nieto", "agosto", "buscare", "enormes", "jose", "batman", "meti", "ford", "supieras", "lauren", "mentido", "celos", "logro", "dirias", "supiste", "decias", "villa", "vodka", "norman", "ocupados", "lleguen", "harta", "acento", "vendio", "marchar", "queja", "kent", "tratamos", "aman", "jenna", "earl", "kurt", "pulmones", "violento", "tareas", "alguacil", "engano", "mona", "comio", "chinos", "etapa", "leonard", "prefiere", "examenes", "sucedera", "rehenes", "conozca", "logica", "golpea", "black", "ciertos", "moleste", "adecuada", "moscu", "directa", "copas", "imaginas", "sospecha", "nene", "bomberos", "soporto", "maya", "contaste", "cogio", "abogada", "hong", "region", "jugada", "niega", "mentes", "pintar", "retraso", "pagando", "estable", "dibujo", "oreja", "enganado", "pato", "saliste", "trajeron", "warren", "grita", "barney", "diego", "macho", "canada", "manzanas", "quedense", "craig", "cenizas", "dejaba", "cervezas", "tortura", "posesion", "remedio", "contarme", "borracha", "menti", "harper", "rumor", "fresca", "deportes", "cirujano", "ralph", "harian", "deberes", "enfermos", "ventas", "sintomas", "juzgar", "gastar", "economia", "buscarte", "azar", "mitchell", "verdes", "empiezan", "bart", "geniales", "asesinar", "negociar", "feria", "love", "moviendo", "buscarla", "eligio", "menores", "prestamo", "apagar", "esperame", "logramos", "vendras", "nelson", "estatal", "jefes", "mafia", "pasaste", "alivio", "julian", "malditas", "similar", "gatillo", "comando", "alumnos", "graciosa", "soledad", "trauma", "besos", "concepto", "bandas", "adrian", "confias", "eventos", "advierto", "habitual", "pasear", "nora", "meterme", "aerea", "dignidad", "conjunto", "alfa", "aaron", "case", "aprende", "selva", "reciente", "corran", "cazador", "brenda", "llevaria", "cuanta", "liberar", "marte", "riendo", "vigila", "firmado", "raras", "acabara", "quemar", "marzo", "jugado", "bebo", "poesia", "grasa", "molestes", "afecta", "grito", "cuarta", "mancha", "asumir", "autor", "haceis", "estelar", "narices", "tristeza", "rezar", "rusa", "aves", "continue", "rita", "quemado", "pides", "tragos", "chaval", "ocupare", "stone", "pases", "miguel", "altas", "mataran", "usaba", "quedando", "inusual", "raton", "permiten", "mitch", "gota", "duros", "estarian", "empresas", "watson", "shock", "graves", "dieta", "toro", "maxima", "parto", "young", "pegado", "ingleses", "ensenado", "otono", "meterte", "quedaras", "padrino", "motores", "leslie", "mostro", "medalla", "metodo", "graham", "contiene", "casarnos", "escolar", "sobrina", "rabia", "unirse", "ellie", "sigueme", "jodan", "hoyo", "fuentes", "quinto", "sandy", "salve", "juegas", "camiones", "temia", "desfile", "dolores", "encender", "ropas", "pierre", "escuchad", "doloroso", "piensen", "informar", "rancho", "callado", "esclavo", "jugamos", "suelto", "nicole", "amenazas", "collins", "sigas", "japones", "llora", "gusano", "aclarar", "temor", "digno", "escenas", "furioso", "pesada", "salario", "estarlo", "suma", "tenis", "megan", "veria", "llenos", "pierda", "poema", "tiburon", "polla", "vosotras", "escuelas", "vencido", "traerme", "raices", "estatua", "barbara", "superman", "revistas", "cuerdas", "ronnie", "walt", "cuidando", "creido", "pavos", "cuero", "cabra", "cambiara", "utiliza", "agujeros", "comedor", "cajon", "mientes", "amada", "quema", "embajada", "nube", "valioso", "debbie", "meterse", "valores", "grosero", "leal", "llevarse", "dana", "admito", "fans", "boleto", "maletin", "merecia", "perfume", "desorden", "esconde", "controla", "aguja", "dejarle", "heather", "duncan", "colonia", "stuart", "equivoco", "plena", "satelite", "vencer", "sabio", "aparato", "cometio", "huelga", "carla", "escribo", "creacion", "atrapada", "miran", "tirando", "crece", "rodilla", "dibujos", "hall", "evidente", "horror", "gina", "jules", "mundos", "regresen", "cuentos", "wade", "sirven", "tirador", "modales", "ilusion", "escuches", "detiene", "echarle", "matas", "vestida", "raros", "bonnie", "prometes", "jill", "perdemos", "israel", "margen", "enciende", "llegues", "muestran", "global", "ocurrira", "daisy", "posibles", "toalla", "cometi", "grabar", "lideres", "cintas", "lobos", "jueces", "lleves", "marica", "eterna", "ganaste", "hadas", "murphy", "ausencia", "internos", "salvaste", "arana", "sandwich", "gesto", "crane", "duermo", "patada", "falsas", "capullo", "times", "novios", "diosa", "debiles", "oculta", "magica", "cogi", "respiro", "quietos", "baron", "subio", "sugiere", "locas", "reunir", "comence", "escapa", "vidrio", "agarrar", "dejaras", "lapiz", "fallo", "pension", "sufrio", "avenida", "galaxia", "pluma", "intentes", "preocupo", "quieta", "comercio", "island", "nocturno", "cuya", "quisiste", "embarazo", "coro", "temer", "seca", "martillo", "quitado", "minas", "franklin", "april", "vanessa", "siesta", "deseando", "paige", "mandado", "tara", "manual", "equivoca", "philip", "habras", "modelos", "vacas", "volveran", "llamarla", "sincera", "amables", "this", "encaja", "seda", "seguida", "facultad", "bang", "ancianos", "duelo", "creerme", "balon", "star", "chance", "sello", "pagas", "soliamos", "pudieran", "franco", "oculto", "intentan", "quito", "booth", "pague", "llevate", "olas", "phoebe", "debera", "justa", "cuartos", "long", "oler", "confesar", "hagalo", "luis", "curtis", "iris", "diamante", "clay", "retrato", "coca", "vivio", "cancelar", "mirado", "vital", "cojo", "bonitos", "consuelo", "tejido", "detenga", "busque", "sydney", "falsos", "sufre", "acercate", "chip", "duke", "chase", "ataud", "album", "pasare", "enero", "rojos", "corea", "gemelos", "buscarme", "audicion", "basado", "comedia", "diran", "observa", "kennedy", "niebla", "pagara", "benny", "caiga", "nicky", "lawrence", "blancas", "connie", "artes", "mochila", "repetir", "metes", "tabla", "lavado", "trenes", "promesas", "planetas", "dinos", "drew", "rodeado", "goma", "condesa", "rojas", "monos", "vaquero", "robe", "teme", "quedaron", "invitar", "cobrar", "saluda", "tenerla", "trampas", "camarera", "tales", "llamaria", "brooklyn", "fenomeno", "tanques", "preso", "causo", "daras", "salva", "inicio", "entras", "excusas", "panuelo", "almohada", "vigilar", "fallado", "denise", "susto", "complice", "munecas", "perrito", "vinieras", "saludar", "opera", "tokio", "aguarda", "maestros", "responda", "objecion", "bajen", "novato", "licor", "quinta", "caen", "creame", "idolo", "culpo", "oracion", "radar", "comi", "acerques", "neal", "durar", "bigote", "tumor", "sobra", "levante", "brooke", "dentista", "gene", "tomemos", "nido", "gays", "quejas", "colgado", "boletos", "cercana", "pida", "freddie", "with", "elefante", "globo", "entran", "pablo", "cameron", "turner", "allen", "hermosos", "anderson", "lentes", "vagina", "lampara", "fueramos", "correos", "muriera", "sentirlo", "banera", "editor", "curar", "little", "sacarme", "moderna", "pondria", "enviando", "ensena", "eeuu", "test", "sacando", "competir", "acababa", "tabaco", "sabre", "andrea", "atacado", "bondad", "matarnos", "escudo", "danza", "donald", "saldre", "resistir", "comprare", "hueles", "patria", "merecen", "bruno", "acostado", "poeta", "volante", "rastrear", "impulso", "odian", "ganan", "sentiria", "probando", "paro", "rastros", "dejadme", "torres", "trevor", "ponia", "angulo", "activo", "cortes", "injusto", "hunter", "agallas", "negras", "huyo", "pego", "largos", "famosos", "incapaz", "nacer", "amamos", "lance", "tecnico", "distinta", "seattle", "planos", "girar", "debate", "blair", "nazis", "cables", "hechas", "tuyas", "olvidas", "tocas", "fritas", "mueres", "cordero", "samantha", "verlas", "conviene", "sacare", "galeria", "diente", "apagado", "masaje", "humilde", "sierra", "clan", "bingo", "signo", "visual", "madison", "mansion", "apetito", "cubo", "armados", "noel", "islas", "herencia", "rory", "pesa", "corten", "brasil", "beca", "traen", "deseaba", "conozcas", "crean", "sentirte", "suicido", "ritual", "revisa", "dawson", "sacaron", "loteria", "campus", "avisar", "confuso", "verse", "finn", "ayudeme", "chistes", "abuso", "ajedrez", "sacas", "sabran", "inferior", "mario", "guerras", "adams", "rompi", "reed", "ordenado", "delicado", "volumen", "venden", "metete", "mascota", "cortesia", "papeleo", "menu", "ciega", "judy", "quedaria", "observar", "punado", "metodos", "melissa", "miseria", "atreve", "pisos", "lesbiana", "carmen", "culpar", "incluye", "ofender", "cuadros", "avance", "hilo", "llegare", "blue", "lograrlo", "certeza", "llevaste", "misiles", "botones", "burke", "conocias", "miranda", "afueras", "anillos", "maricon", "cocinero", "subido", "critica", "manta", "brillo", "rosie", "moderno", "timbre", "mates", "cretino", "dejaran", "diarios", "asumo", "choque", "stark", "entienda", "troy", "lloyd", "jabon", "apartate", "hablara", "shaw", "guardian", "consulta", "edicion", "organos", "protege", "creci", "raya", "entraste", "hacerles", "ascenso", "gigantes", "judicial", "interno", "criada", "aereo", "carbon", "duermes", "banos", "entraron", "acido", "obtuvo", "rebeldes", "claudia", "pensaria", "egipto", "bahia", "sordo", "aliados", "interna", "orina", "brigada", "creias", "bosques", "pacifico", "cindy", "liquido", "musculos", "barro", "atado", "mcgee", "simpson", "acabaron", "acceder", "empuja", "freddy", "becky", "zach", "factura", "osos", "debamos", "eche", "criado", "harvard", "desean", "kirk", "sentar", "perdonar", "daphne", "tapa", "cuentan", "ligero", "servido", "vano", "aguila", "quitarme", "suplico", "pila", "euros", "expertos", "sana", "simples", "apunta", "traera", "tejado", "ruby", "cubre", "valentin", "oriente", "ansioso", "bailey", "chan", "separado", "invasion", "faciles", "amber", "pierden", "isabel", "coincide", "faltaba", "sacamos", "pega", "maneja", "suiza", "multa", "diremos", "morris", "jazz", "cargado", "erica", "anadir", "asistir", "pildoras", "jodas", "volviera", "produce", "cuentes", "grabado", "talla", "pillado", "anciana", "astuto", "georgia", "fuegos", "naomi", "riqueza", "harrison", "mick", "torneo", "afecto", "marcho", "reunirse", "suban", "nucleo", "damon", "zack", "sheila", "demos", "dejad", "dejarnos", "rama", "echare", "oficio", "ligera", "jessie", "piratas", "creiste", "sentidos", "agresion", "llenas", "dejanos", "castle", "alison", "matamos", "avanzar", "timido", "wallace", "roba", "sillas", "salvarte", "baker", "hacha", "suite", "sharon", "marinero", "sucios", "etiqueta", "maldad", "gatito", "pariente", "volvia", "oficinas", "paula", "retirado", "febrero", "pillo", "khan", "polo", "coja", "doyle", "furia", "admiro", "dorado", "irene", "muertas", "busquen", "pasteles", "acuerda", "liberado", "jodidos", "ciencias", "thompson", "elemento", "manchas", "bajos", "escuchan", "cosecha", "palmer", "espias", "beverly", "ridicula", "saliera", "morire", "niego", "teresa", "pinturas", "cabrones", "vapor", "marron", "naciones", "hablen", "desperto", "muevan", "insectos", "cruzado", "adicto", "chofer", "orilla", "burro", "pendejo", "serena", "oirte", "polis", "supuse", "cheques", "misa", "ficcion", "sensores", "entrenar", "despedir", "tiros", "pidieron", "tortuga", "falda", "sabanas", "lindsay", "hueco", "docenas", "inglesa", "phillip", "renta", "postal", "houston", "metiendo", "descubre", "estadio", "bell", "viajando", "reparar", "cadenas", "derrota", "nikki", "cerrados", "lograste", "recoge", "hazte", "andas", "dispare", "calmese", "sonidos", "metiste", "bernard", "cicatriz", "dorothy", "mientas", "pasame", "boyd", "hockey", "duenos", "juegan", "amenazo", "manny", "ocupo", "pirata", "romeo", "stella", "existir", "chimenea", "cunado", "debias", "mecanico", "haciamos", "cerro", "sacarle", "dulzura", "antiguas", "crecio", "delgado", "perry", "cuide", "rocky", "sonado", "callese", "moriras", "aumentar", "borrar", "sonreir", "alemana", "pilotos", "logico", "comience", "semillas", "rehen", "irak", "opina", "pudiese", "gorra", "gwen", "mueras", "milagros", "granero", "tendrian", "douglas", "barata", "suelen", "piden", "linterna", "comidas", "lydia", "reducir", "claridad", "heredero", "torpe", "impedir", "femenina", "talvez", "cuba", "pueblos", "traerlo", "norma", "gripe", "precios", "know", "arnold", "pegar", "drake", "pasaje", "peggy", "portero", "desee", "pensare", "iniciar", "pelos", "logre", "dormi", "vasos", "cesped", "cumple", "tomarlo", "aquellas", "jodete", "costara", "fisher", "like", "zorro", "tucker", "pensaron", "cobra", "intenso", "sullivan", "sencilla", "amiguito", "quite", "ovejas", "denuncia", "dada", "matarlos", "pusimos", "mantuvo", "yang", "sagrada", "joel", "rana", "have", "patty", "videos", "mirarme", "enano", "oyeron", "puno", "casamos", "pistolas", "alfred", "sepamos", "vendre", "sandra", "curva", "ponernos", "carson", "mikey", "colocar", "quitarle", "criar", "acompano", "shirley", "tristes", "pierce", "lenta", "usarla", "votacion", "entremos", "tremendo", "exacta", "algodon", "ordenar", "monk", "brilla", "elaine", "filmar", "lastimar", "nego", "ofrezco", "ataca", "cogere", "vias", "respetar", "broadway", "recibira", "premios", "descanse", "manada", "atacaron", "ardiendo", "alimento", "bodega", "retirar", "limon", "esperes", "manejo", "lindos", "callar", "robbie", "cigarro", "tratare", "retirada", "srta", "especies", "posee", "rubio", "hanna", "asusto", "arrestar", "vendrias", "sone", "delitos", "garantia", "jeffrey", "fusion", "creeis", "barnes", "vago", "salvador", "griego", "novedad", "circuito", "sueltalo", "comemos", "cortinas", "apoyar", "aplauso", "torta", "acerco", "bloqueo", "bishop", "helena", "stefan", "portatil", "roll", "leerlo", "extranar", "arruino", "mosca", "honrado", "orbita", "eterno", "echas", "lees", "serios", "tocaba", "herir", "ingresos", "huelo", "sexto", "tierno", "suicida", "escocia", "codigos", "menuda", "buddy", "jamon", "mananas", "musico", "beach", "debimos", "bush", "ries", "liras", "galleta", "cruzando", "atrevas", "negar", "murray", "sonny", "revision", "kathy", "bicho", "evans", "saludo", "meredith", "rebelde", "vecina", "ansiedad", "noah", "agotado", "dallas", "ofrecido", "canalla", "llamaban", "perderte", "usaste", "jungla", "coco", "isaac", "caramelo", "aparecen", "promedio", "detesto", "vientre", "tela", "pacto", "poirot", "implica", "debas", "haley", "aceptas", "buck", "inicial", "critico", "nazi", "crucero", "encantar", "formula", "superado", "cruce", "expresar", "portal", "marcos", "ginebra", "camas", "caca", "sosten", "maurice", "sonaba", "declarar", "alcanza", "mediante", "vaqueros", "sida", "adora", "pongase", "proximas", "fumando", "tomarme", "presta", "denny", "mudo", "llamara", "esencia", "caleb", "kansas", "tess", "echaron", "arregla", "austin", "levanto", "colinas", "parecian", "oscuras", "aires", "alec", "comunes", "divina", "averigua", "griffin", "vacias", "legales", "cometa", "renuncia", "lester", "nevera", "tire", "sientan", "flecha", "queden", "pretende", "stevie", "lindas", "boom", "esencial", "pagarle", "escoria", "anuncios", "morgue", "bajado", "moriran", "vicky", "grey", "reunido", "samuel", "richie", "valerie", "abiertas", "valen", "mulder", "kang", "ardiente", "mesas", "alturas", "elvis", "sindrome", "arranca", "basada", "rincon", "granjero", "benjamin", "putos", "salvarme", "previsto", "femenino", "marilyn", "bandeja", "portada", "record", "montones", "flash", "brutal", "senado", "clyde", "decides", "ocupa", "hans", "abejas", "educado", "orleans", "veis", "ilegales", "lenny", "sentiras", "revelar", "bretana", "vivas", "llegaran", "rudy", "adverti", "saquen", "ebrio", "cohete", "gentil", "romano", "milord", "dejarlos", "atascado", "vendo", "rompiste", "rudo", "grayson", "tardara", "drogado", "invita", "marcado", "producir", "enlace", "flujo", "durara", "disculpo", "hammond", "marcar", "singh", "partidos", "asilo", "invitada", "duena", "enviaste", "tenes", "sono", "bobo", "suyas", "duras", "niles", "traerte", "scotty", "altar", "melanie", "dwight", "violet", "acompane", "film", "obispo", "elegi", "plumas", "dormia", "bases", "tomaba", "robots", "escudos", "maletero", "detengan", "cierren", "robos", "tobillo", "lios", "recto", "permita", "mueven", "mande", "angie", "farmacia", "quitarte", "ninita", "there", "unicas", "repite", "pasarme", "reese", "armadura", "porter", "insiste", "sasha", "sacarla", "sobrio", "quedaste", "envidia", "bata", "llameme", "debieron", "winston", "chad", "guardado", "propongo", "decada", "time", "estimado", "wyatt", "mirala", "pantano", "acerque", "vulgar", "invento", "hugo", "monica", "cliff", "enterrar", "llevaban", "escrita", "tardar", "cuadra", "campbell", "chaleco", "caes", "dejelo", "subasta", "cuna", "homero", "divino", "soltar", "zonas", "atrae", "malvada", "triple", "cardiaco", "echando", "hablaron", "tomarte", "explique", "domingos", "reagan", "dedicado", "fiona", "entres", "creando", "siganme", "obligo", "viaja", "cepillo", "fiscalia", "bate", "obsesion", "explorar", "llevarle", "cogelo", "cabe", "activa", "unir", "operar", "glenn", "ballet", "infarto", "indican", "traseros", "estafa", "hunt", "gusanos", "bauer", "sirvo", "gustaban", "dejate", "cobardes", "cool", "abri", "charlar", "just", "estate", "vestir", "jodiendo", "hembra", "cercanos", "venas", "pobreza", "pausa", "besame", "tinta", "felix", "orquesta", "laser", "pensara", "stewart", "tomaria", "velada", "dandole", "lejano", "pongamos", "burt", "pintor", "amarilla", "legado", "road", "cardenal", "solian", "ciclo", "fragil", "arizona", "postura", "llamados", "desnudos", "oimos", "delta", "gastado", "mandy", "bendito", "dejale", "bici", "lola", "entrego", "pruebe", "usare", "escribes", "ayudes", "hubieses", "marge", "arreglos", "trates", "caera", "terminan", "extrane", "ahorrar", "moore", "volvimos", "mojado", "escopeta", "sentiste", "reynolds", "ayudan", "marines", "matty", "volo", "habito", "ocuparme", "propina", "debeis", "bloque", "marino", "aparezca", "dijeras", "solias", "ruidos", "parad", "creera", "revise", "acepte", "rival", "turistas", "caravana", "servidor", "regular", "woody", "sheldon", "ondas", "peloton", "concreto", "navaja", "extras", "ruptura", "formal", "romanos", "lemon", "pagamos", "corrio", "note", "aprendio", "tarda", "muneco", "frasier", "sospecho", "artie", "violo", "mercedes", "hurra", "debian", "fallar", "claus", "tiras", "silver", "canones", "lunar", "marc", "visiones", "fijo", "ambicion", "cortos", "valga", "hariamos", "escriba", "dedica", "perdono", "luchador", "primaria", "judia", "temes", "cuidare", "matarle", "rodar", "subete", "suenas", "mejora", "marea", "senos", "remoto", "disfrute", "nolan", "brandy", "tuviese", "habernos", "irlandes", "boris", "bellas", "palos", "forman", "grabando", "calibre", "decida", "orinar", "capturar", "erin", "quemo", "agarro", "barras", "reggie", "atraer", "reservas", "mear", "desear", "edgar", "nietos", "olviden", "frito", "reid", "monroe", "dexter", "protesta", "randall", "lesiones", "andaba", "apertura", "tragico", "dados", "persigue", "ignorar", "racista", "circulos", "foster", "bond", "dawn", "enojar", "estallar", "esperma", "limpias", "permitio", "bromeo", "espadas", "placas", "boxeo", "captura", "raiz", "joyce", "arabe", "facturas", "mito", "sujetos", "litros", "chandler", "cuelga", "gratitud", "firmes", "nieta", "aguanto", "meto", "alboroto", "hicieran", "quimicos", "rodney", "aplausos", "piper", "sudor", "anunciar", "acoso", "andan", "usaron", "andre", "dominio", "tribal", "claras", "rencor", "beckett", "llevaras", "cerradas", "basico", "ohio", "naciste", "estrado", "publicas", "bennett", "exceso", "jonas", "oyendo", "rusty", "barril", "flynn", "areas", "cayeron", "farsa", "lizzie", "destruyo", "picante", "frutas", "flotando", "cargando", "llevaran", "suene", "matalo", "dixon", "favores", "insisto", "chiflado", "vendi", "ballena", "inutiles", "buzon", "vivira", "habre", "regreses", "dona", "lena", "uses", "revolver", "huye", "toallas", "oscuros", "anual", "ocupar", "hada", "patadas", "fallecio", "existia", "cathy", "ruinas", "hastings", "sonia", "volverse", "obtiene", "tanner", "hope", "empiecen", "yoga", "primos", "permites", "terminal", "rinon", "aborto", "verga", "moscas", "sirvio", "denme", "decadas", "venian", "estandar", "tecnicas", "provocar", "oyen", "hoteles", "bichos", "ponme", "varon", "musicos", "penas", "doler", "conectar", "campanas", "plaga", "lanzo", "sostener", "converti", "homicida", "trozos", "exploto", "resumen", "barrera", "brennan", "patear", "debiamos", "planea", "indicado", "archer", "bares", "saldras", "solido", "abro", "demente", "firmo", "teorias", "cuernos", "guardo", "culto", "spike", "callense", "paquetes", "supremo", "contaba", "hills", "tour", "triunfo", "tuvieran", "movido", "leiste", "damela", "omar", "manga", "resiste", "sacame", "asia", "absoluta", "llueve", "alias", "marvin", "beba", "prepare", "delicada", "panales", "suponer", "cody", "spock", "cerebros", "atento", "empujar", "cambias", "muros", "adulta", "pearl", "apos", "facebook", "fijado", "mierdas", "trofeo", "tomada", "ruina", "marta", "gray", "notar", "comere", "rapidos", "colgando", "preparen", "jugaba", "arturo", "adopcion", "entendio", "ensene", "disenado", "echarme", "asustar", "vistas", "moriria", "prestar", "apuro", "huesped", "matame", "sacalo", "minima", "granada", "mantengo", "garcia", "detroit", "parecera", "vivian", "they", "querran", "vinculo", "june", "lava", "guante", "stevens", "batallas", "baul", "llegaria", "presos", "catalina", "ensename", "dragones", "sirva", "matones", "paisaje", "llover", "positiva", "picnic", "tijeras", "sirena", "follar", "baston", "avanzada", "ordena", "ahorros", "leyo", "billones", "venda", "caceria", "verduras", "llegaba", "fuma", "hamilton", "canales", "lucky", "nocturna", "nicholas", "conrad", "patrones", "incluido", "colorado", "gallo", "aumenta", "causando", "crack", "toquen", "mariposa", "filas", "ocurren", "crecen", "balcon", "navegar", "cueste", "paloma", "combatir", "mostrado", "dormiste", "chau", "fractura", "reza", "hallamos", "rindo", "acompana", "einstein", "humanas", "orfanato", "afectado", "creador", "publicar", "brick", "avery", "cachorro", "milla", "buffy", "rotos", "unidas", "abuelos", "ponerla", "polonia", "impide", "otto", "trece", "cavar", "usada", "soga", "lesion", "perderia", "melodia", "examinar", "bruto", "calvin", "masacre", "hector", "recta", "garras", "cunada", "enrique", "danado", "cansados", "irlanda", "acabemos", "creeria", "pleno", "casaste", "factor", "ernie", "opuesto", "capilla", "chicle", "gordos", "calculos", "enviamos", "lake", "talentos", "novias", "finch", "inventar", "champana", "avisame", "rechazar", "down", "devuelve", "durmio", "hablabas", "clasica", "llamarle", "chantaje", "confiado", "mariscal", "apodo", "ricardo", "regina", "pasajero", "peluca", "salvarlo", "detendra", "monje", "leones", "hogares", "enamore", "atico", "futura", "llevalo", "apunto", "tumbas", "vientos", "sesenta", "abandona", "donovan", "courtney", "ayudaste", "cifras", "destruye", "hacerlos", "cortas", "zumo", "furiosa", "surgio", "atacando", "sentira", "inmortal", "acordado", "envuelto", "derrotar", "comico", "insistio", "entorno", "causas", "descarga", "dirijo", "perderas", "stacy", "deseado", "explico", "separar", "erik", "mascotas", "peste", "joya", "camilla", "salvarla", "jorge", "hudson", "morfina", "tocan", "alquilar", "estabais", "negativa", "soporte", "quedaran", "armar", "dirigen", "cagar", "anton", "avanzado", "madura", "cago", "imperial", "roberts", "salidas", "michel", "finanzas", "sesos", "violin", "logra", "lynn", "ponle", "aparta", "jung", "pedirme", "velo", "bajate", "plomo", "costar", "dinamita", "comiste", "queen", "conejos", "brody", "lazos", "bestias", "duerma", "tatuajes", "rescatar", "carlo", "corri", "karma", "schmidt", "east", "reflejo", "post", "pito", "data", "nueces", "wells", "south", "gallinas", "gavin", "soda", "theo", "lazo", "creyendo", "miento", "cuidados", "digital", "entierro", "botes", "empezare", "banquete", "perdere", "corren", "maton", "lote", "cassie", "dirigido", "archie", "mortales", "amelia", "whoo", "monja", "virtud", "oriental", "perdidas", "claude", "moveos", "reciben", "agresivo", "contador", "klaus", "analizar", "elegiste", "invite", "ellis", "viena", "kira", "delgada", "arrancar", "estreno", "saint", "queramos", "oxford", "fumo", "tocino", "cortina", "semestre", "bromeaba", "incomoda", "carajos", "jacques", "fugitivo", "clavo", "avanza", "chelsea", "botin", "roman", "gancho", "valia", "celula", "bandidos", "boveda", "cheryl", "hugh", "habiendo", "here", "willy", "agnes", "cosita", "revisado", "panel", "world", "grecia", "arde", "tronco", "frenos", "tuneles", "aspectos", "termines", "abraham", "ratones", "napoleon", "alumno", "fletcher", "valiosa", "limpios", "conserje", "chen", "refresco", "misiones", "gotas", "tomarse", "pretendo", "obliga", "atacan", "mordio", "paja", "ivan", "colocado", "declaro", "genetica", "rodando", "unirte", "brisa", "ganara", "pensaban", "sucias", "payasos", "utilizo", "sabrias", "muestre", "movernos", "confirma", "perlas", "crio", "cerrando", "odiar", "saldria", "herr", "enfoque", "subo", "bernie", "queres", "perderlo", "violenta", "honestos", "sylvia", "grites", "aprieta", "comas", "perdera", "pipa", "brady", "apoya", "pondras", "timmy", "gimnasia", "etica", "girl", "cargada", "fanny", "municion", "software", "rechazo", "polvora", "cruza", "llamalo", "dirigida", "marchado", "latas", "italiana", "punetazo", "gilbert", "pulgar", "provecho", "vitales", "danielle", "carruaje", "kane", "tactica", "casare", "helados", "monta", "disparan", "protesto", "quitaron", "difunto", "realista", "ocupate", "asesor", "trataron", "nikita", "descuida", "profeta", "promete", "escolta", "devuelto", "actuas", "empezaba", "tablero", "urgencia", "relojes", "basurero", "juguemos", "confie", "letal", "doncella", "acusa", "bert", "hormigas", "septimo", "valla", "pidas", "blues", "vivi", "wong", "planear", "saltando", "burns", "establo", "admite", "antoine", "cynthia", "freno", "envian", "ensayos", "invertir", "alterado", "good", "avisado", "juntar", "caigo", "creian", "kung", "generosa", "carolina", "carbono", "evelyn", "trayendo", "tequila", "gemelas", "nobles", "infiel", "miramos", "obtuve", "codo", "comodos", "moverte", "coges", "filme", "hierbas", "metida", "venecia", "respeta", "fino", "atiende", "prudente", "traelo", "coloca", "perras", "catolica", "envien", "limusina", "extasis", "dolio", "joshua", "forenses", "escogido", "robada", "valentia", "parcial", "guardas", "frasco", "proviene", "aleluya", "barbacoa", "perdonen", "abrelo", "buda", "donante", "dudar", "walsh", "mini", "cangrejo", "corporal", "convento", "baxter", "cintura", "demandas", "chang", "reparto", "surf", "violar", "dorada", "phoenix", "bando", "calido", "juegues", "recibes", "dicha", "fort", "camisas", "bates", "wall", "camille", "tanya", "rodea", "mudarse", "conducia", "vagon", "cera", "cobre", "casa"];
+
+const SIMBOLOS = "!@#$%^&*()_+-=[]{}|;:,.<>?/~`";
+const AMBIGUOS = "0O1lI|";
+const PALABRAS_COMUNES = [
+  "contraseña", "contrasena", "password", "admin", "administrador", "usuario",
+  "clave", "secreto", "acceso", "bienvenido", "welcome", "dragon", "monkey",
+  "master", "superman", "futbol", "fútbol", "mexico", "méxico", "america",
+  "américa", "chivas", "tigres", "corona", "login", "qwerty", "iloveyou",
+  "tequiero", "princesa", "principe", "príncipe", "estrella", "familia",
+  "verano", "invierno", "navidad", "solecito", "corazon", "corazón"
+];
+const FILAS_TECLADO = [
+  "qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890",
+  "poiuytrewq", "lkjhgfdsaa", "mnbvcxz", "0987654321"
+];
+const TASA_ATAQUE = 1e11; // intentos por segundo (clúster de GPU, hash rápido, fuera de línea)
+
+/* ---------- Análisis ---------- */
+
+function tamanoConjunto(pw) {
+  let pool = 0;
+  const clases = [];
+  if (/[a-z]/.test(pw)) { pool += 26; clases.push("minúsculas"); }
+  if (/[A-Z]/.test(pw)) { pool += 26; clases.push("mayúsculas"); }
+  if (/[0-9]/.test(pw)) { pool += 10; clases.push("dígitos"); }
+  let haySimbolo = false, hayEspacio = false, hayUnicode = false;
+  for (const ch of pw) {
+    if (SIMBOLOS.includes(ch)) haySimbolo = true;
+    else if (ch === " ") hayEspacio = true;
+    else if (ch.codePointAt(0) > 127) hayUnicode = true;
+  }
+  if (haySimbolo) { pool += SIMBOLOS.length; clases.push("símbolos"); }
+  if (hayEspacio) { pool += 1; clases.push("espacio"); }
+  if (hayUnicode) { pool += 100; clases.push("Unicode"); }
+  return { pool, clases };
+}
+
+function detectarPatrones(pw) {
+  const patrones = [];
+  if (pw.length === 0) return patrones;
+  const low = pw.toLowerCase();
+
+  if (/(.)\1{2,}/u.test(pw)) {
+    patrones.push({ tipo: "repeticion", texto: "Repetición de un mismo carácter 3 o más veces (aaa, 111).", penalizacion: 10 });
+  }
+
+  let teclado = false;
+  for (const fila of FILAS_TECLADO) {
+    for (let i = 0; i + 4 <= low.length; i++) {
+      if (fila.includes(low.slice(i, i + 4))) { teclado = true; break; }
+    }
+    if (teclado) break;
+  }
+  if (teclado) {
+    patrones.push({ tipo: "teclado", texto: "Secuencia de teclado (qwerty, asdf, 1234).", penalizacion: 15 });
+  }
+
+  const cps = [...low].map(function (c) { return c.codePointAt(0); });
+  let secuencia = false;
+  for (let i = 0; i + 2 < cps.length; i++) {
+    const d1 = cps[i + 1] - cps[i], d2 = cps[i + 2] - cps[i + 1];
+    if ((d1 === 1 && d2 === 1) || (d1 === -1 && d2 === -1)) {
+      if (/[a-z0-9]/.test(low[i])) { secuencia = true; break; }
+    }
+  }
+  if (secuencia) {
+    patrones.push({ tipo: "secuencia", texto: "Secuencia consecutiva (abc, 123, o al revés).", penalizacion: 10 });
+  }
+
+  const mAnio = pw.match(/(19[9][0-9]|20[0-2][0-9])/);
+  if (mAnio) {
+    const anio = parseInt(mAnio[0], 10);
+    if (anio >= 1990 && anio <= 2026) {
+      patrones.push({ tipo: "anio", texto: "Contiene un año común (" + anio + ").", penalizacion: 10 });
+    }
+  }
+
+  let diccionario = 0;
+  for (const palabra of PALABRAS_COMUNES) {
+    if (palabra.length >= 4 && low.includes(palabra)) {
+      patrones.push({ tipo: "diccionario", texto: "Contiene la palabra común \"" + palabra + "\".", penalizacion: 15 });
+      if (++diccionario >= 2) break;
+    }
+  }
+
+  if (pw !== pw.trim()) {
+    patrones.push({ tipo: "espacios", texto: "Tiene espacios al inicio o al final (fácil perderlos al copiar).", penalizacion: 0 });
+  }
+  if (/[^\x00-\x7F]/.test(pw)) {
+    patrones.push({ tipo: "unicode", texto: "Contiene caracteres Unicode (acentos o emojis).", penalizacion: 0 });
+  }
+  return patrones;
+}
+
+function clasificar(entropiaEfectiva, longitud) {
+  if (longitud === 0) return "Vacía";
+  if (entropiaEfectiva < 28) return "Muy débil";
+  if (entropiaEfectiva < 36) return "Débil";
+  if (entropiaEfectiva < 60) return "Media";
+  if (entropiaEfectiva < 80) return "Fuerte";
+  return "Muy fuerte";
+}
+
+function analizar(pw) {
+  const longitud = [...pw].length; // puntos de código: un emoji cuenta como 1
+  if (longitud === 0 || pw.length === 0) {
+    return { longitud: 0, pool: 0, clases: [], teorica: 0, penalizacion: 0,
+      efectiva: 0, clasificacion: "Vacía", patrones: [], segundos: 0 };
+  }
+  const info = tamanoConjunto(pw);
+  const teorica = info.pool > 0 ? longitud * Math.log2(info.pool) : 0;
+  const patrones = detectarPatrones(pw);
+  const penalizacion = patrones.reduce(function (a, p) { return a + (p.penalizacion || 0); }, 0);
+  const efectiva = Math.max(0, teorica - penalizacion);
+  const segundos = Math.pow(2, efectiva - 1) / TASA_ATAQUE;
+  return { longitud, pool: info.pool, clases: info.clases, teorica, penalizacion,
+    efectiva, clasificacion: clasificar(efectiva, longitud), patrones, segundos };
+}
+
+function formatearTiempo(segundos) {
+  if (!isFinite(segundos) || segundos <= 0) return "menos de 1 segundo";
+  const fmt = function (n, uno, varios) { const v = Math.floor(n); return v.toLocaleString("es-MX") + " " + (v === 1 ? uno : varios); };
+  if (segundos < 1) return "menos de 1 segundo";
+  if (segundos < 60) return fmt(segundos, "segundo", "segundos");
+  if (segundos < 3600) return fmt(segundos / 60, "minuto", "minutos");
+  if (segundos < 86400) return fmt(segundos / 3600, "hora", "horas");
+  if (segundos < 31557600) return fmt(segundos / 86400, "día", "días");
+  const anios = segundos / 31557600;
+  if (anios < 100) return fmt(anios, "año", "años");
+  if (anios < 1000000) return fmt(anios / 100, "siglo", "siglos");
+  return fmt(anios / 1000000, "millón de años", "millones de años");
+}
+
+/* ---------- Generación (solo crypto.getRandomValues, nunca Math.random) ---------- */
+
+function enteroSeguro(maximo) {
+  if (maximo <= 0) return 0;
+  const cryptoObj = globalThis.crypto;
+  const arr = new Uint32Array(1);
+  const limite = Math.floor(4294967296 / maximo) * maximo;
+  let x;
+  do {
+    cryptoObj.getRandomValues(arr);
+    x = arr[0];
+  } while (x >= limite);
+  return x % maximo;
+}
+
+function mezclarSeguro(lista) {
+  for (let i = lista.length - 1; i > 0; i--) {
+    const j = enteroSeguro(i + 1);
+    const tmp = lista[i]; lista[i] = lista[j]; lista[j] = tmp;
+  }
+  return lista;
+}
+
+function generarContrasena(longitud, opciones) {
+  const grupos = [];
+  if (opciones.minusculas) grupos.push("abcdefghijklmnopqrstuvwxyz");
+  if (opciones.mayusculas) grupos.push("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  if (opciones.digitos) grupos.push("0123456789");
+  if (opciones.simbolos) grupos.push(SIMBOLOS);
+  if (grupos.length === 0) {
+    return { error: "Selecciona al menos un tipo de caracteres." };
+  }
+  let conjunto = grupos.join("");
+  if (opciones.excluirAmbiguos) {
+    conjunto = [...conjunto].filter(function (c) { return !AMBIGUOS.includes(c); }).join("");
+  }
+  if (conjunto.length === 0) {
+    return { error: "Las opciones elegidas no dejan ningún carácter disponible." };
+  }
+  const elegidos = [];
+  for (const g of grupos) {
+    let disp = [...g];
+    if (opciones.excluirAmbiguos) disp = disp.filter(function (c) { return !AMBIGUOS.includes(c); });
+    if (disp.length > 0) elegidos.push(disp[enteroSeguro(disp.length)]);
+  }
+  while (elegidos.length < longitud) {
+    elegidos.push(conjunto[enteroSeguro(conjunto.length)]);
+  }
+  mezclarSeguro(elegidos);
+  const clave = elegidos.slice(0, longitud).join("");
+  const analisis = analizar(clave);
+  return { clave, analisis };
+}
+
+function generarFrase(numPalabras, separador) {
+  if (!PALABRAS || PALABRAS.length < 100) {
+    return { error: "La lista de palabras no está disponible." };
+  }
+  const palabras = [];
+  for (let i = 0; i < numPalabras; i++) {
+    palabras.push(PALABRAS[enteroSeguro(PALABRAS.length)]);
+  }
+  let sep = separador, extra = 0;
+  if (separador === "aleatorio") {
+    const opciones = ["-", "_", ".", " "];
+    sep = opciones[enteroSeguro(opciones.length)];
+    extra = Math.log2(opciones.length);
+  }
+  const frase = palabras.join(sep);
+  const entropia = numPalabras * Math.log2(PALABRAS.length) + extra;
+  return { frase, entropia, clasificacion: clasificar(entropia, frase.length) };
+}
+
+function generarLote(cantidad, tipo) {
+  const n = Math.max(1, Math.min(20, Math.floor(cantidad) || 1));
+  const lote = [];
+  for (let i = 0; i < n; i++) {
+    if (tipo === "frase") {
+      const r = generarFrase(4, "-");
+      if (r.error) return { error: r.error };
+      lote.push({ credencial: r.frase, entropia: r.entropia, clasificacion: r.clasificacion });
+    } else {
+      const r = generarContrasena(16, { minusculas: true, mayusculas: true, digitos: true, simbolos: true, excluirAmbiguos: false });
+      if (r.error) return { error: r.error };
+      lote.push({ credencial: r.clave, entropia: r.analisis.efectiva, clasificacion: r.analisis.clasificacion });
+    }
+  }
+  return { lote };
+}
+
+/* ---------- Interfaz (solo en el navegador) ---------- */
+
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", function () {
+    const $ = function (id) { return document.getElementById(id); };
+
+    function copiar(texto, boton) {
+      const done = function () { if (boton) { const t = boton.textContent; boton.textContent = "Copiado"; setTimeout(function () { boton.textContent = t; }, 1200); } };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(texto).then(done, function () { copiarRespaldo(texto); done(); });
+      } else { copiarRespaldo(texto); done(); }
+    }
+    function copiarRespaldo(texto) {
+      const ta = document.createElement("textarea");
+      ta.value = texto; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch (e) { /* sin portapapeles */ }
+      document.body.removeChild(ta);
+    }
+
+    /* Analizador */
+    const entrada = $("entrada");
+    function refrescarAnalisis() {
+      const pw = entrada.value;
+      const a = analizar(pw);
+      $("teorica").textContent = a.teorica.toFixed(1) + " bits";
+      $("efectiva").textContent = a.efectiva.toFixed(1) + " bits";
+      $("clasificacion").textContent = a.clasificacion;
+      $("tiempo").textContent = pw.length === 0 ? "—" : formatearTiempo(a.segundos);
+      $("longitud").textContent = a.longitud + (a.longitud === 1 ? " carácter" : " caracteres");
+      $("conjunto").textContent = a.clases.length ? a.clases.join(" + ") + " (" + a.pool + ")" : "—";
+      const barra = $("barra");
+      const pct = Math.max(0, Math.min(100, (a.efectiva / 80) * 100));
+      barra.style.width = pct + "%";
+      barra.style.background = a.efectiva < 28 ? "#d1242f" : a.efectiva < 36 ? "#e8590c" : a.efectiva < 60 ? "#e3a008" : a.efectiva < 80 ? "#2f9e44" : "#1971c2";
+      const cont = $("patrones");
+      cont.innerHTML = "";
+      if (pw.length === 0) return;
+      if (a.penalizacion > 0) {
+        const d = document.createElement("div");
+        d.className = "patron";
+        d.textContent = "Penalización total: −" + a.penalizacion + " bits por patrones predecibles.";
+        cont.appendChild(d);
+      }
+      for (const p of a.patrones) {
+        const d = document.createElement("div");
+        d.className = "patron" + (p.penalizacion === 0 ? " info" : "");
+        d.textContent = (p.penalizacion ? "−" + p.penalizacion + " bits: " : "") + p.texto;
+        cont.appendChild(d);
+      }
+      if (a.patrones.length === 0) {
+        const d = document.createElement("div");
+        d.className = "patron bien";
+        d.textContent = "No se detectaron patrones débiles comunes.";
+        cont.appendChild(d);
+      }
+    }
+    entrada.addEventListener("input", refrescarAnalisis);
+    $("mostrar").addEventListener("click", function () {
+      const esClave = entrada.type === "password";
+      entrada.type = esClave ? "text" : "password";
+      this.textContent = esClave ? "Ocultar" : "Mostrar";
+    });
+    refrescarAnalisis();
+
+    /* Generador de contraseñas */
+    const longGen = $("longitudGen");
+    longGen.addEventListener("input", function () { $("longitudGenValor").textContent = longGen.value; });
+    const tipos = ["minusculas", "mayusculas", "digitos", "simbolos"];
+    for (const id of tipos) {
+      $(id).addEventListener("change", function () {
+        const alguno = tipos.some(function (t) { return $(t).checked; });
+        if (!alguno) {
+          $("minusculas").checked = true;
+          $("errorGen").textContent = "Se activaron las minúsculas: hay que elegir al menos un tipo de caracteres.";
+        } else {
+          $("errorGen").textContent = "";
+        }
+      });
+    }
+    let ultimaClave = "";
+    $("btnGenerar").addEventListener("click", function () {
+      const r = generarContrasena(parseInt(longGen.value, 10), {
+        minusculas: $("minusculas").checked,
+        mayusculas: $("mayusculas").checked,
+        digitos: $("digitos").checked,
+        simbolos: $("simbolos").checked,
+        excluirAmbiguos: $("ambiguos").checked
+      });
+      if (r.error) { $("errorGen").textContent = r.error; return; }
+      $("errorGen").textContent = "";
+      ultimaClave = r.clave;
+      $("salidaGen").textContent = r.clave;
+      $("infoGen").innerHTML = "";
+      const d = document.createElement("div");
+      d.className = "ok";
+      d.textContent = "Entropía: " + r.analisis.efectiva.toFixed(1) + " bits (" + r.analisis.clasificacion + ") · " +
+        "Descifrado estimado: " + formatearTiempo(r.analisis.segundos) + ".";
+      $("infoGen").appendChild(d);
+    });
+    $("btnCopiarGen").addEventListener("click", function () {
+      if (ultimaClave) copiar(ultimaClave, this);
+    });
+
+    /* Generador de frases */
+    const numPal = $("numPalabras");
+    numPal.addEventListener("input", function () { $("numPalabrasValor").textContent = numPal.value; });
+    let ultimaFrase = "";
+    $("btnFrase").addEventListener("click", function () {
+      const r = generarFrase(parseInt(numPal.value, 10), $("separador").value);
+      if (r.error) { $("infoFrase").textContent = r.error; return; }
+      ultimaFrase = r.frase;
+      $("salidaFrase").textContent = r.frase;
+      $("infoFrase").innerHTML = "";
+      const d = document.createElement("div");
+      d.className = "ok";
+      d.textContent = "Entropía: " + r.entropia.toFixed(1) + " bits (" + r.clasificacion + ") · " +
+        numPal.value + " palabras de una lista de " + PALABRAS.length.toLocaleString("es-MX") + ".";
+      $("infoFrase").appendChild(d);
+    });
+    $("btnCopiarFrase").addEventListener("click", function () {
+      if (ultimaFrase) copiar(ultimaFrase, this);
+    });
+
+    /* Modo lote */
+    const cant = $("cantidad");
+    cant.addEventListener("input", function () { $("cantidadValor").textContent = cant.value; });
+    let ultimoLote = [];
+    $("btnLote").addEventListener("click", function () {
+      const r = generarLote(parseInt(cant.value, 10), $("tipoLote").value);
+      const cont = $("tablaLote");
+      cont.innerHTML = "";
+      if (r.error) { cont.textContent = r.error; return; }
+      ultimoLote = r.lote.map(function (x) { return x.credencial; });
+      const tabla = document.createElement("table");
+      tabla.innerHTML = "<tr><th>#</th><th>Credencial</th><th>Entropía</th><th>Clasificación</th></tr>";
+      r.lote.forEach(function (x, i) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = "<td>" + (i + 1) + "</td><td class='mono'></td><td>" +
+          x.entropia.toFixed(1) + " bits</td><td>" + x.clasificacion + "</td>";
+        tr.children[1].textContent = x.credencial;
+        tabla.appendChild(tr);
+      });
+      cont.appendChild(tabla);
+    });
+    $("btnCopiarLote").addEventListener("click", function () {
+      if (ultimoLote.length) copiar(ultimoLote.join("\n"), this);
+    });
+  });
+}
+</script>
+</body>
+</html>
